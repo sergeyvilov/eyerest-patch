@@ -13,7 +13,7 @@
 //    window.__fsaux.start()/stop().
 // 4. Usage statistics: "See statistics" below the blink counter opens two
 //    GitHub-style yearly grids, one square per day: the share of screen-on
-//    time with monitoring running, and spontaneous blinks per minute while
+//    time with monitoring running, and blinks per minute while
 //    the face is found and not looking down, without blinks right after a
 //    smile. Screen-on time comes from the macOS power log (fsaux.m).
 // 5. "Run at startup" checkbox under the start/stop button. The window starts
@@ -381,7 +381,7 @@
 
   // {since: first day recorded, days: {'YYYY-MM-DD': {track, screen, blinks, blinkSec}}}
   // track: seconds monitoring ran with the screen on; screen: screen-on seconds
-  // from the power log; blinks: spontaneous blinks counted in blinkSec seconds
+  // from the power log; blinks: blinks counted in blinkSec seconds
   // of usable face time (see below). Older entries also hold face/smiles.
   function loadStats() {
     try {
@@ -391,6 +391,26 @@
     return { since: dayKey(new Date()), days: {} };
   }
   const stats = loadStats();
+  // Until 2026-11, blinks after a smile were left out: the first one after it
+  // (and any within 3 s, whose time was left out too). Where smiles were
+  // counted (smileCount), add them back once: one blink per smile, complete
+  // in the entry's usual share, and 3 s of blink/smile time per smile.
+  // Earlier entries have no smile count and stay as they were.
+  if (!stats.smileBlinksFixed) {
+    const fix = (e) => {
+      const n = e && e.smileCount;
+      if (!n || !e.blinkSec) return;
+      const share = e.blinks ? (e.fullBlinks || 0) / e.blinks : 0;
+      e.blinks = (e.blinks || 0) + n;
+      e.fullBlinks = (e.fullBlinks || 0) + Math.round(n * share);
+      e.blinkSec += 3 * n;
+      if (e.smileSec) e.smileSec += 3 * n;
+    };
+    Object.values(stats.days).forEach(fix);
+    Object.values(stats.hours || {}).forEach(fix);
+    stats.smileBlinksFixed = 1;
+    try { localStorage.setItem(STATS_KEY, JSON.stringify(stats)); } catch (e) {}
+  }
   try { localStorage.removeItem('fsaux-stats-debug'); } catch (e) {}  // left over from testing
   const saveStats = () => { try { localStorage.setItem(STATS_KEY, JSON.stringify(stats)); } catch (e) {} };
   const dayEntry = (k) => stats.days[k] || (stats.days[k] = { track: 0, screen: 0 });
@@ -407,7 +427,7 @@
     return hourEntry(k);
   };
 
-  // Spontaneous blinks and looking down, from MediaPipe's 478 face points
+  // Blinks and looking down, from MediaPipe's 478 face points
   // (468 face + 10 iris), which the app's face model builds every processed
   // frame (~13/s) by pushing them one by one into an array; the array is
   // picked up when the last point arrives.
@@ -427,9 +447,9 @@
   // the usual pitch for this camera (30th percentile of the last 5 minutes,
   // so a camera above the screen doesn't count as "down" and long writing
   // sessions don't shift it), or the irises clearly low in the eyes.
-  // A frame counts (time and blinks) only while you are not looking down, and
-  // not just after a smile (the first blink after it and any within
-  // SMILE_HOLD are deliberate) or after the face was found again.
+  // A frame counts (time and blinks) only while you are not looking down and
+  // not just after the face was found again. Blinks after a smile count like
+  // any other (smiles are counted too, so they can be told apart).
   const BLINK_CLOSED = 0.55, BLINK_OPEN = 0.8, BLINK_MAX_MS = 800;
   const EYE_ANY = 'ANY';
   const BLINK_FULL = 0.47;      // closed to under this share of usual openness = full blink, else incomplete
@@ -437,10 +457,9 @@
   const IRIS_DOWN = 0.12;       // iris drop below usual, in eye widths
   const GAZE_WINDOW = 300;      // seconds of history for the usual pitch/iris
   const DOWN_HOLD = 1500;       // ms after looking down that still don't count
-  const SMILE_HOLD = 3000;      // ms after a smile appears that don't count
   const GAP_HOLD = 1000;        // ms after a pause in frames (face just found again)
   const R_EYE = [33, 160, 158, 133, 153, 144], L_EYE = [362, 385, 387, 263, 373, 380];
-  let lastFrameAt = 0, lastDownAt = 0, lastSmileAt = 0, afterSmile = false, resumeAt = 0;
+  let lastFrameAt = 0, lastDownAt = 0, resumeAt = 0;
   let sessionTotal = 0, sessionFull = 0;  // shown below the app's blink counter, since monitoring started
   let baseL = 0, baseR = 0, closedSince = 0, closedMin = 1, blinkAll = 0, blinkFull = 0, passed = 0;
   function eyeChoice() {
@@ -545,7 +564,7 @@
     updateUsualGaze(now, pitch, iris);
     const down = usualPitch === null || pitch > usualPitch + PITCH_DOWN || iris > usualIris + IRIS_DOWN;
     if (down) lastDownAt = now;
-    const usable = now - lastDownAt > DOWN_HOLD && now - lastSmileAt > SMILE_HOLD && now - resumeAt > GAP_HOLD;
+    const usable = now - lastDownAt > DOWN_HOLD && now - resumeAt > GAP_HOLD;
     if (usable) usableFrames++;
 
     if (!baseL) { baseL = eL; baseR = eR; }
@@ -573,7 +592,6 @@
     if (full) blinkFull++;
     if (running()) { sessionTotal++; if (full) sessionFull++; updateCounters(); }
     passBlinkToApp(now, full);
-    if (afterSmile) { afterSmile = false; return; }  // the blink that answers a smile
     if (!usable || !running()) return;
     const d = today();
     d.blinks = (d.blinks || 0) + 1;
@@ -729,8 +747,6 @@
   window.__fsaux.smileShown = () => {
     if (showing) return;
     const now = Date.now();
-    lastSmileAt = now;
-    afterSmile = true;
     if (!running() || noFace() || now - lastDownAt <= DOWN_HOLD) return;
     const d = today(), h = thisHour();
     d.smileCount = (d.smileCount || 0) + 1;
@@ -852,13 +868,13 @@
     },
     blinkTitle: { en: 'Blinks per minute', de: 'Blinzler pro Minute', it: 'Battiti di ciglia al minuto', es: 'Parpadeos por minuto', ru: 'Морганий в минуту', ja: '1分あたりのまばたき', zh: '每分钟眨眼次数' },
     blinkSub: {
-      en: "spontaneous blinks while your face is found and you look at the screen; blinks right after a smile don't count; more is better. Incomplete: the eyelid closed less than 53 %",
-      de: 'spontane Blinzler, solange Ihr Gesicht erkannt wird und Sie auf den Bildschirm schauen; Blinzler direkt nach einem Smiley zählen nicht; mehr ist besser. Unvollständig: Lid weniger als 53 % geschlossen',
-      it: 'battiti di ciglia spontanei mentre il viso è rilevato e guardi lo schermo; quelli subito dopo uno smile non contano; più è meglio. Incompleti: palpebra chiusa meno del 53 %',
-      es: 'parpadeos espontáneos mientras se detecta tu cara y miras la pantalla; los que siguen a una carita no cuentan; más es mejor. Incompletos: párpado cerrado menos del 53 %',
-      ru: 'спонтанные моргания, пока лицо в кадре и вы смотрите на экран; моргания сразу после смайлика не считаются; чем больше, тем лучше. Неполные: веко закрылось меньше чем на 53 %',
-      ja: '顔が検出され画面を見ているときの自然なまばたき。スマイル表示直後のまばたきは数えません。多いほど良好です。不完全: まぶたの閉じ方が53%未満',
-      zh: '检测到面部且注视屏幕时的自然眨眼；笑脸出现后紧接着的眨眼不计入；越多越好。不完全：眼睑闭合不足53%',
+      en: "blinks while your face is found and you look at the screen; more is better. Incomplete: the eyelid closed less than 53 %",
+      de: 'Blinzler, solange Ihr Gesicht erkannt wird und Sie auf den Bildschirm schauen; mehr ist besser. Unvollständig: Lid weniger als 53 % geschlossen',
+      it: 'battiti di ciglia mentre il viso è rilevato e guardi lo schermo; più è meglio. Incompleti: palpebra chiusa meno del 53 %',
+      es: 'parpadeos mientras se detecta tu cara y miras la pantalla; más es mejor. Incompletos: párpado cerrado menos del 53 %',
+      ru: 'моргания, пока лицо в кадре и вы смотрите на экран; чем больше, тем лучше. Неполные: веко закрылось меньше чем на 53 %',
+      ja: '顔が検出され画面を見ているときのまばたき。多いほど良好です。不完全: まぶたの閉じ方が53%未満',
+      zh: '检测到面部且注视屏幕时的眨眼；越多越好。不完全：眼睑闭合不足53%',
     },
     noData: { en: 'no data', de: 'keine Daten', it: 'nessun dato', es: 'sin datos', ru: 'нет данных', ja: 'データなし', zh: '无数据' },
     of: { en: 'of', de: 'von', it: 'su', es: 'de', ru: 'из', ja: '/', zh: '/' },
