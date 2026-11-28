@@ -106,6 +106,7 @@
   }
 
   const pendingRequests = new Set();  // start times of camera requests still waiting for an answer
+  const handedOut = new Map();        // streams given to the app -> when (orphans are closed, see ORPHAN_MS)
   md.getUserMedia = async (c) => {
     // WebKit only grants camera requests while the page is visible; ask the
     // native side to put the hidden window on screen invisibly meanwhile.
@@ -113,7 +114,7 @@
     if (ghost) post({ cmd: 'ghost', on: true });
     const req = { at: Date.now() };
     pendingRequests.add(req);
-    try { const s = await getUserMediaInner(c); stuckMs = STUCK_MIN_MS; stuckInARow = 0; return s; }
+    try { const s = await getUserMediaInner(c); stuckMs = STUCK_MIN_MS; stuckInARow = 0; handedOut.set(s, Date.now()); return s; }
     catch (e) { log('getUserMedia failed: ' + e); throw e; }
     finally { pendingRequests.delete(req); if (ghost) post({ cmd: 'ghost', on: false }); }
   };
@@ -196,11 +197,30 @@
   // waits longer (15, 30, 60 s) until the video advances again.
   let appVideo = null, lastVideoTime = -1, stalledChecks = 0, stallLimit = 3;
   const srcObjectDesc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'srcObject');
+  const mediaEls = new Set();  // elements the page has set a srcObject on (its <video> may be detached from the DOM)
   Object.defineProperty(HTMLMediaElement.prototype, 'srcObject', {
     configurable: true,
     get() { return srcObjectDesc.get.call(this); },
-    set(v) { if (v && v.getVideoTracks && v.getVideoTracks().length) { appVideo = this; lastVideoTime = -1; stalledChecks = 0; } srcObjectDesc.set.call(this, v); },
+    set(v) { mediaEls.add(this); if (v && v.getVideoTracks && v.getVideoTracks().length) { appVideo = this; lastVideoTime = -1; stalledChecks = 0; } srcObjectDesc.set.call(this, v); },
   });
+  // The app stops only the stream attached to its <video>. A camera request
+  // that answers after monitoring was stopped or restarted (two restarts in a
+  // row, a slow camera) leaves a stream nobody attaches or stops: the camera
+  // light stays on, even after Stop. Streams handed out that still aren't
+  // attached to a media element after ORPHAN_MS are closed here.
+  const ORPHAN_MS = 5000;
+  const attached = (s) => [...mediaEls].some((el) => srcObjectDesc.get.call(el) === s);
+  workerInterval(() => {
+    const now = Date.now();
+    for (const [s, at] of handedOut) {
+      const live = s.getTracks().filter((t) => t.readyState === 'live');
+      if (!live.length) { handedOut.delete(s); continue; }
+      if (now - at < ORPHAN_MS || attached(s)) continue;
+      live.forEach((t) => t.stop());
+      handedOut.delete(s);
+      log('closed a camera stream the app never used (' + (live[0].label || 'camera') + ')');
+    }
+  }, 2000);
   workerInterval(() => {
     if (!running() || !appVideo || restarting || pendingRequests.size || !cameraAlive()) { stalledChecks = 0; return; }
     const tNow = appVideo.currentTime;
@@ -453,6 +473,7 @@
   const BLINK_CLOSED = 0.55, BLINK_OPEN = 0.8, BLINK_MAX_MS = 800;
   const EYE_ANY = 'ANY';
   const BLINK_FULL = 0.47;      // closed to under this share of usual openness = full blink, else incomplete
+  const BASE_RESET_MS = 10000;  // eyes "closed" this long with the face tracked: usual openness starts over
   const PITCH_DOWN = 12;        // degrees below the usual head pitch (writing: ~25, keyboard: ~15)
   const IRIS_DOWN = 0.12;       // iris drop below usual, in eye widths
   const GAZE_WINDOW = 300;      // seconds of history for the usual pitch/iris
@@ -567,9 +588,24 @@
     const usable = now - lastDownAt > DOWN_HOLD && now - resumeAt > GAP_HOLD;
     if (usable) usableFrames++;
 
+    // Degenerate face points (seen while the face is lost and found again)
+    // can give a zero eye width; such frames say nothing about the eyelids.
+    if (!(eL > 0 && eR > 0 && isFinite(eL) && isFinite(eR))) return;
     if (!baseL) { baseL = eL; baseR = eR; }
-    const rL = eL / baseL, rR = eR / baseR;
-    const ratio = eyes === 'L' ? rL : eyes === 'R' ? rR : eyes === EYE_ANY ? Math.min(rL, rR) : (rL + rR) / 2;
+    let rL = eL / baseL, rR = eR / baseR;
+    let ratio = eyes === 'L' ? rL : eyes === 'R' ? rR : eyes === EYE_ANY ? Math.min(rL, rR) : (rL + rR) / 2;
+    // The usual openness only follows clearly open frames, so if it ever jumps
+    // too high (garbage points while the face is found again inflated it), open
+    // eyes look "closed" from then on and it can never come back down: no blink
+    // was detected for over a day after that. Eyes "closed" for longer than
+    // BASE_RESET_MS while the face is tracked: start the usual openness over
+    // from the current frame (if they really were closed, it climbs back to
+    // open within about 2 s of opening them).
+    if (ratio < BLINK_CLOSED && closedSince && now - closedSince > BASE_RESET_MS) {
+      log('blink baseline reset (closed ' + Math.round((now - closedSince) / 1000) + ' s; usual EAR ' + baseL.toFixed(2) + '/' + baseR.toFixed(2) + ', now ' + eL.toFixed(2) + '/' + eR.toFixed(2) + ')');
+      baseL = eL; baseR = eR; rL = rR = ratio = 1;
+      closedSince = 0;
+    }
     const closed = ratio < BLINK_CLOSED;
     const open = ratio > BLINK_OPEN;
     if (rL > 0.85 && rR > 0.85) noteQuality(lm, pitch);
@@ -680,7 +716,7 @@
       const f1 = (v) => (v == null ? '-' : v.toFixed(1)), f2 = (v) => (v == null ? '-' : v.toFixed(2));
       log('face: ' + frames + ' frames, pitch ' + f1(median(tickPitch)) + ' (max ' + f1(Math.max(...tickPitch)) + ', usual ' + f1(usualPitch) +
         '), iris ' + f2(median(tickIris)) + ' (max ' + f2(Math.max(...tickIris)) + ', usual ' + f2(usualIris) + '), EAR ' + f2(median(tickEar)) +
-        ' (min ' + f2(Math.min(...tickEar)) + '), usable ' + Math.round(100 * usableShare) + '%, blinks ' + blinkAll + ' detected (' + blinkFull + ' full, ' + passed + ' passed to app), today ' + (today().blinks || 0) + ' counted');
+        ' (min ' + f2(Math.min(...tickEar)) + '), usual EAR ' + f2(baseL) + '/' + f2(baseR) + ', usable ' + Math.round(100 * usableShare) + '%, blinks ' + blinkAll + ' detected (' + blinkFull + ' full, ' + passed + ' passed to app), today ' + (today().blinks || 0) + ' counted');
     }
     // Frozen picture: monitoring on and a face found, but (almost) no new
     // frames for two ticks in a row; e.g. after several camera requests

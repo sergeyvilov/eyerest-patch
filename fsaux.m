@@ -214,6 +214,7 @@ static NSString *uiLang = @"en";  // app language code, reported by the JS
 static NSNumber *currentRate;       // blinks per minute over the last 10 minutes, from the JS (nil = no data)
 static NSMenuItem *rateItem;       // the menu's current-rate line (set once the menu exists)
 static NSString *fsaux_currentRateText(void);
+static void fsaux_updateTrayColor(void);
 
 // Exit dialog texts: title, message, quit, cancel.
 static NSArray<NSString *> *fsaux_quitTexts(void) {
@@ -400,6 +401,7 @@ static void fsaux_ghost(NSWindow *w, BOOL on) {
         currentRate = [d[@"rate"] isKindOfClass:[NSNumber class]] ? d[@"rate"] : nil;
         // Live, also while the menu is open.
         if (rateItem) rateItem.title = fsaux_currentRateText();
+        fsaux_updateTrayColor();
         if (!logged || was != monitoringRunning) fsaux_log(m.webView.window, monitoringRunning ? @"state running" : @"state stopped");
         logged = YES;
     } else if ([cmd isEqual:@"ghost"]) {
@@ -841,6 +843,116 @@ static void fsaux_hookTrayWhenReady(void) {
     fsaux_log(nil, @"tray menu installed");
 }
 
+// --- menu-bar icon: violet when blinking a lot ---
+// The app sets one of four icons (grey, green, red, orange face) through the
+// tray-icon crate, which calls -[NSStatusBarButton setImage:]. While the
+// current rate (last 10 minutes, from the JS) is above HIGH_RATE blinks/min,
+// the green face is shown violet instead: an unusually high rate can mean
+// irritated or tired eyes.
+#define HIGH_RATE 30
+static void (*origStatusSetImage)(id, SEL, NSImage *);
+static __weak NSButton *trayButton;
+static NSImage *trayOriginal;  // the icon the app set last
+static BOOL trayViolet;
+
+// Body colour of a face icon: a pixel at the left edge, half-way down
+// (the eyes and mouth are further in). RGBA, premultiplied.
+static CGImageRef fsaux_cgImage(NSImage *img) {
+    NSBitmapImageRep *best = nil;
+    for (NSImageRep *r in img.representations)
+        if ([r isKindOfClass:[NSBitmapImageRep class]] && (!best || r.pixelsWide > best.pixelsWide)) best = (NSBitmapImageRep *)r;
+    if (best) return best.CGImage;
+    return [img CGImageForProposedRect:NULL context:nil hints:nil];
+}
+
+static CGContextRef fsaux_rgbaContext(CGImageRef cg) {
+    size_t w = CGImageGetWidth(cg), h = CGImageGetHeight(cg);
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(NULL, w, h, 8, w * 4, cs, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(cs);
+    if (ctx) CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), cg);
+    return ctx;
+}
+
+static NSImage *fsaux_violetVersion(NSImage *img) {
+    static NSMapTable<NSImage *, NSImage *> *cache;
+    if (!cache) cache = [NSMapTable weakToStrongObjectsMapTable];
+    NSImage *done = [cache objectForKey:img];
+    if (done) return done == (id)[NSNull null] ? nil : done;
+    NSImage *result = nil;
+    CGImageRef cg = fsaux_cgImage(img);
+    CGContextRef ctx = cg ? fsaux_rgbaContext(cg) : NULL;
+    if (ctx) {
+        size_t w = CGBitmapContextGetWidth(ctx), h = CGBitmapContextGetHeight(ctx), row = CGBitmapContextGetBytesPerRow(ctx);
+        uint8_t *px = CGBitmapContextGetData(ctx);
+        size_t sx = MAX((size_t)1, w * 6 / 100), sy = h / 2;
+        uint8_t *s = px + sy * row + sx * 4;
+        int a = s[3], r = a ? s[0] * 255 / a : 0, g = a ? s[1] * 255 / a : 0, b = a ? s[2] * 255 / a : 0;
+        // Only the green face (body clearly green, opaque).
+        if (a > 200 && g > 150 && g > r + 60 && g > b + 60) {
+            // Every pixel is a mix of white (eyes, mouth) and the body colour,
+            // with some alpha at the edges; keep the mix, swap the colour.
+            // Premultiplied: white = a, body = k*body + (1-k)*a with
+            // k = (a - red) / (255 - body red), from the red channel.
+            const int V[3] = {162, 89, 255};  // violet, as saturated as the app's other faces
+            double span = 255.0 - r;
+            for (size_t y = 0; y < h; y++) {
+                uint8_t *p = px + y * row;
+                for (size_t x = 0; x < w; x++, p += 4) {
+                    int al = p[3];
+                    if (!al) continue;
+                    double k = (al - p[0]) / span;
+                    k = k < 0 ? 0 : k > 1.0 * al / 255 ? 1.0 * al / 255 : k;
+                    for (int c = 0; c < 3; c++) {
+                        double v = al - k * (255 - V[c]);
+                        p[c] = (uint8_t)(v < 0 ? 0 : v > al ? al : v + 0.5);
+                    }
+                }
+            }
+            CGImageRef out = CGBitmapContextCreateImage(ctx);
+            NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithCGImage:out];
+            CGImageRelease(out);
+            rep.size = img.size;
+            result = [[NSImage alloc] initWithSize:img.size];
+            [result addRepresentation:rep];
+            result.template = img.template;
+        }
+        CGContextRelease(ctx);
+    }
+    [cache setObject:result ?: (id)[NSNull null] forKey:img];
+    return result;
+}
+
+static NSImage *fsaux_trayImageFor(NSImage *img) {
+    if (!img || !trayViolet) return img;
+    return fsaux_violetVersion(img) ?: img;
+}
+
+static void hookStatusSetImage(NSButton *self, SEL _cmd, NSImage *img) {
+    trayButton = self;
+    trayOriginal = img;
+    origStatusSetImage(self, _cmd, fsaux_trayImageFor(img));
+}
+
+static void fsaux_updateTrayColor(void) {
+    BOOL want = monitoringRunning && currentRate && currentRate.doubleValue > HIGH_RATE;
+    if (want == trayViolet) return;
+    trayViolet = want;
+    fsaux_log(nil, [NSString stringWithFormat:@"tray icon %@ (rate %@/min)", want ? @"violet" : @"normal", currentRate ?: @"-"]);
+    NSButton *b = trayButton;
+    if (b && trayOriginal) origStatusSetImage(b, @selector(setImage:), fsaux_trayImageFor(trayOriginal));
+}
+
+static void fsaux_hookTrayImage(void) {
+    Class c = objc_getClass("NSStatusBarButton");
+    if (!c) return;
+    SEL sel = @selector(setImage:);
+    // The implementation NSStatusBarButton uses now (its own or NSButton's);
+    // class_replaceMethod then only affects NSStatusBarButton.
+    origStatusSetImage = (void *)class_getMethodImplementation(c, sel);
+    class_replaceMethod(c, sel, (IMP)hookStatusSetImage, method_getTypeEncoding(class_getInstanceMethod(c, sel)));
+}
+
 // --- 9. leaving the sandbox ---
 // The patched app runs without the App Sandbox (macOS's storage cleanup kills
 // sandboxed apps on a nearly full disk). Its web data (settings, statistics)
@@ -882,6 +994,7 @@ __attribute__((constructor)) static void fsaux_init(void) {
     fsaux_observeScreenChanges();
     fsaux_observeScreenState();
     fsaux_observeCameras();
+    fsaux_hookTrayImage();  // before the app creates its tray icon
     dispatch_async(dispatch_get_main_queue(), ^{ fsaux_hookTrayWhenReady(); fsaux_hookReopenWhenReady(); });
     origWebViewInit = swizzle([WKWebView class], @selector(initWithFrame:configuration:), hookWebViewInit);
     Class w = [NSWindow class];
