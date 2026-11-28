@@ -170,7 +170,7 @@ window.addEventListener('load', async () => {
 - The original binary has **no hardened runtime** (`flags=0x0`), so library validation doesn't apply and an ad-hoc-signed injected library loads fine.
 - The original entitlements include `com.apple.application-identifier`, `com.apple.developer.team-identifier` and `keychain-access-groups`. These are restricted: an ad-hoc-signed app that claims them is killed at launch. `ents.plist` keeps only `app-sandbox`, `device.camera` and `network.client`, and adds two that ad-hoc apps may use: read-only access to the power log (temporary exception) and access to files picked in a save panel.
 - The app runs **without the App Sandbox**: macOS's storage cleanup (`cache_delete`, "CacheDeleteAppContainerCaches") kills sandboxed apps when the disk is nearly full. Without the sandbox the exceptions for the power log and the CSV save panel aren't needed either.
-- `/Applications/eyeREST.app` is owned by root (installed by the App Store), so the patched app is built in this folder and copied over with `sudo`.
+- `/Applications/eyeREST.app` is owned by root (installed by the App Store), so the patched app is built in this folder and copied over, with `sudo` only while the installed app isn't owned by you (the first install). After that it's yours, so `install.sh` works without a password, also from scripts.
 
 ## Blink and gaze detection
 

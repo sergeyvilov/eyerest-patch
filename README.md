@@ -44,7 +44,7 @@
 ```bash
 git clone https://github.com/sergeyvilov/eyerest-patch.git && cd eyerest-patch
 ./patch.sh            # builds a patched copy of /Applications/eyeREST.app
-./install.sh          # replaces /Applications/eyeREST.app (asks for your password)
+./install.sh          # replaces /Applications/eyeREST.app (asks for your password the first time, while the App Store's copy is still there)
 ```
 
 After installing, macOS will probably ask for **camera access** again, because the app's signature changed. It may also ask once whether eyeREST may access its own data. Allow both. Then tick **Run at startup** at the bottom of the Popup section.
