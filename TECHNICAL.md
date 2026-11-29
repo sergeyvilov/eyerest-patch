@@ -9,7 +9,7 @@ eyeREST is a **Tauri 2** app: Rust using `tao` windows plus a WebKit UI. The pat
 ### App, window and menu
 
 - **Menu-bar only.** No Dock icon; the app lives in the menu bar (the glasses icon).
-- **Violet icon at a high blink rate.** While the current rate (last 10 minutes) is above 30 blinks/min, the app's green face icon is shown violet. `fsaux.m` replaces `-[NSStatusBarButton setImage:]`, remembers the icon the app set and, while the rate is high, hands over a recoloured copy (only of the green face; grey, red and orange stay as they are).
+- **Violet icon at a high blink rate.** While the current rate (last 10 minutes) is above 30 blinks/min, the app's green face icon is shown violet, until the rate is down to 27 again (so it doesn't flicker around 30). `fsaux.m` replaces `-[NSStatusBarButton setImage:]`, remembers the icon the app set and, while the rate is high, hands over a recoloured copy (only of the green face; grey, red and orange stay as they are).
 - **Starts hidden, monitoring on.** At launch the main window stays hidden and monitoring starts by itself, even if it was stopped before quitting. The window does show at launch while the camera permission or the app's first-run intro is still pending.
 - **Run at startup** checkbox at the bottom of the Popup section, which is only as tall as its content. eyeREST then starts at login, and it appears in System Settings → General → Login Items like any other app.
 - **Restarts by itself** when it ends without your Exit (for example quit by macOS's storage cleanup on a nearly full disk), at most 5 times in 10 minutes. If macOS asks you to allow it there, the checkbox says so. The app's own autostart can't work inside the macOS sandbox.

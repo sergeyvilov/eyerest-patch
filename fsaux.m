@@ -849,7 +849,9 @@ static void fsaux_hookTrayWhenReady(void) {
 // current rate (last 10 minutes, from the JS) is above HIGH_RATE blinks/min,
 // the green face is shown violet instead: an unusually high rate can mean
 // irritated or tired eyes.
+// It turns green again only once the rate is down to HIGH_RATE_OFF.
 #define HIGH_RATE 30
+#define HIGH_RATE_OFF 27  // back to green only at or below this, so it doesn't flicker around 30
 static void (*origStatusSetImage)(id, SEL, NSImage *);
 static __weak NSButton *trayButton;
 static NSImage *trayOriginal;  // the icon the app set last
@@ -935,7 +937,8 @@ static void hookStatusSetImage(NSButton *self, SEL _cmd, NSImage *img) {
 }
 
 static void fsaux_updateTrayColor(void) {
-    BOOL want = monitoringRunning && currentRate && currentRate.doubleValue > HIGH_RATE;
+    double rate = currentRate ? currentRate.doubleValue : 0;
+    BOOL want = monitoringRunning && currentRate && (trayViolet ? rate > HIGH_RATE_OFF : rate > HIGH_RATE);
     if (want == trayViolet) return;
     trayViolet = want;
     fsaux_log(nil, [NSString stringWithFormat:@"tray icon %@ (rate %@/min)", want ? @"violet" : @"normal", currentRate ?: @"-"]);
