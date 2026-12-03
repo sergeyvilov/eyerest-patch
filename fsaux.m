@@ -925,15 +925,27 @@ static NSImage *fsaux_violetVersion(NSImage *img) {
     return result;
 }
 
+// The violet copy takes the original's size when it's shown: the tray-icon
+// crate sets the image at its full pixel size (200x92) and shrinks it to
+// menu-bar size only after setImage:, so a copy sized then was far too big.
 static NSImage *fsaux_trayImageFor(NSImage *img) {
     if (!img || !trayViolet) return img;
-    return fsaux_violetVersion(img) ?: img;
+    NSImage *v = fsaux_violetVersion(img);
+    if (!v) return img;
+    v.size = img.size;
+    for (NSImageRep *r in v.representations) r.size = img.size;
+    return v;
 }
 
 static void hookStatusSetImage(NSButton *self, SEL _cmd, NSImage *img) {
     trayButton = self;
     trayOriginal = img;
-    origStatusSetImage(self, _cmd, fsaux_trayImageFor(img));
+    origStatusSetImage(self, _cmd, img);
+    // Swap in the violet copy once the crate has sized the original.
+    if (trayViolet) dispatch_async(dispatch_get_main_queue(), ^{
+        NSButton *b = trayButton;
+        if (b && trayOriginal == img) origStatusSetImage(b, @selector(setImage:), fsaux_trayImageFor(img));
+    });
 }
 
 static void fsaux_updateTrayColor(void) {
