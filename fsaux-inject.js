@@ -542,10 +542,68 @@
   function noteQuality(lm, pitch) {
     const gap = (idx) => { const [p1, p2, p3, p4, p5, p6] = idx.map((i) => P(lm, i)); return (dist(p2, p6) + dist(p3, p5)) / 2; };
     const a = P(lm, 234), b = P(lm, 454);  // face edges, for the turn to the side
-    const yaw = (Math.atan2(b.z - a.z, b.x - a.x) * 180) / Math.PI;
-    qGap.push(Math.max(gap(L_EYE), gap(R_EYE)));
+    const rawYaw = (Math.atan2(b.z - a.z, b.x - a.x) * 180) / Math.PI;
+    if (calibrating) calibrating.samples.push([rawYaw, pitch]);
+    // Relative to this camera's calibration (looking into the lens = 0).
+    const off = angleOffset();
+    const yaw = rawYaw - off.yaw;
+    pitch -= off.pitch;
+    const g = Math.max(gap(L_EYE), gap(R_EYE));
+    qGap.push(g);
     qAngle.push(Math.max(Math.abs(yaw), Math.abs(pitch)));
+    liveQ.push({ at: Date.now(), gap: g, yaw, pitch });
   }
+  // Live quality for the main window, to find a good camera position: the
+  // same measures over the last LIVE_MS only, updated every second while the
+  // window is open. (The minute-long quality above drives the smile note.)
+  const LIVE_MS = 2000;
+  let liveQ = [], live = null;
+  // Calibration of the head angle: the face model's depth estimate can put
+  // a face looking straight into the lens at 15-20 deg up/down (seen with a
+  // USB camera). "Calibrate" in the main window measures the angles for
+  // CAL_MS while you look into the lens; they become zero for that camera
+  // (stored per camera label). Only the quality uses them; looking down is
+  // measured against the usual pitch and needs no calibration.
+  const CAL_KEY = 'fsaux-angle-cal', CAL_MS = 3000, CAL_MAX = 35;
+  let calibrating = null, calMessage = null;  // calMessage: {key, until} shown in place of the hint
+  const loadCal = () => { try { return JSON.parse(localStorage.getItem(CAL_KEY)) || {}; } catch (e) { return {}; } };
+  const angleOffset = () => loadCal()[cameraLabel] || { yaw: 0, pitch: 0 };
+  function startCalibration() {
+    if (calibrating || !cameraLabel) return;
+    calibrating = { until: Date.now() + CAL_MS, samples: [] };
+    calMessage = null;
+    addQualityLine();
+    workerTimeout(() => {
+      const smp = calibrating.samples;
+      calibrating = null;
+      const yaw = smp.length >= 10 ? median(smp.map((x) => x[0])) : null, pitch = smp.length >= 10 ? median(smp.map((x) => x[1])) : null;
+      if (yaw === null || Math.abs(yaw) > CAL_MAX || Math.abs(pitch) > CAL_MAX) {
+        calMessage = { key: 'calFailed', until: Date.now() + 6000 };
+        log('angle calibration failed (' + smp.length + ' samples' + (yaw === null ? '' : ', yaw ' + yaw.toFixed(1) + ', pitch ' + pitch.toFixed(1)) + ')');
+      } else {
+        const cal = loadCal();
+        cal[cameraLabel] = { yaw: +yaw.toFixed(1), pitch: +pitch.toFixed(1), at: new Date().toISOString() };
+        try { localStorage.setItem(CAL_KEY, JSON.stringify(cal)); } catch (e) {}
+        calMessage = { key: 'calDone', until: Date.now() + 4000 };
+        log('angle calibration for ' + cameraLabel + ': yaw ' + yaw.toFixed(1) + ', pitch ' + pitch.toFixed(1) + ' deg');
+      }
+      liveQ = [];  // measured with the old offset
+      addQualityLine();
+    }, CAL_MS);
+  }
+  const levelOf = (gap, angle) => (gap < GAP_FAIR || angle > ANGLE_FAIR ? 'poor' : gap < GAP_GOOD || angle > ANGLE_GOOD ? 'fair' : 'good');
+  workerInterval(() => {
+    const now = Date.now();
+    liveQ = liveQ.filter((q) => now - q.at <= LIVE_MS);
+    if (document.hidden) return;
+    if (liveQ.length >= 5) {
+      // Signed medians: the sign says which way to move the camera.
+      const gap = median(liveQ.map((q) => q.gap)), yawS = median(liveQ.map((q) => q.yaw)), pitchS = median(liveQ.map((q) => q.pitch));
+      const yaw = Math.abs(yawS), pitch = Math.abs(pitchS);
+      live = { level: levelOf(gap, Math.max(yaw, pitch)), gap: Math.round(gap), yaw: Math.round(yaw), pitch: Math.round(pitch), yawS, pitchS };
+    } else live = null;
+    addQualityLine();
+  }, 1000);
   // Away from the camera (or just sitting down / getting up) says nothing
   // about the camera angle: start the minute over and hide the smile note.
   window.__fsaux.faceLost = () => {
@@ -562,7 +620,7 @@
     if (qHistory.length > 6) qHistory.shift();
     if (!qHistory.length || noFace()) return;
     const gap = median(qHistory.map((q) => q[0])), angle = median(qHistory.map((q) => q[1]));
-    const level = gap < GAP_FAIR || angle > ANGLE_FAIR ? 'poor' : gap < GAP_GOOD || angle > ANGLE_GOOD ? 'fair' : 'good';
+    const level = levelOf(gap, angle);
     const changed = !quality || quality.level !== level;
     quality = { level, gap: +gap.toFixed(1), angle: Math.round(angle), at: Date.now() };
     // The smile window shows its note only after a minute of poor quality.
@@ -933,15 +991,16 @@
     good: { en: 'good', de: 'gut', it: 'buono', es: 'buena', ru: 'хорошее', ja: '良好', zh: '良好' },
     fair: { en: 'fair', de: 'mittel', it: 'medio', es: 'regular', ru: 'среднее', ja: '普通', zh: '一般' },
     poor: { en: 'poor', de: 'schlecht', it: 'scarso', es: 'mala', ru: 'плохое', ja: '不良', zh: '较差' },
-    qualityHint: {
-      en: 'face the camera more directly or move closer',
-      de: 'Kamera gerader auf das Gesicht richten oder näher rücken',
-      it: 'mettiti più di fronte alla fotocamera o avvicinati',
-      es: 'colócate más de frente a la cámara o acércate',
-      ru: 'расположите камеру прямо напротив лица или сядьте ближе',
-      ja: 'カメラに顔を正面に向けるか、近づいてください',
-      zh: '请正对摄像头或靠近一些',
-    },
+    camLower: { en: 'move the camera lower', de: 'Kamera tiefer setzen', it: 'abbassa la fotocamera', es: 'baja la cámara', ru: 'опустите камеру', ja: 'カメラを低くする', zh: '把摄像头放低' },
+    camHigher: { en: 'move the camera higher', de: 'Kamera höher setzen', it: 'alza la fotocamera', es: 'sube la cámara', ru: 'поднимите камеру', ja: 'カメラを高くする', zh: '把摄像头放高' },
+    camToLeft: { en: 'move the camera to your left', de: 'Kamera nach links rücken (von Ihnen aus)', it: 'sposta la fotocamera alla tua sinistra', es: 'mueve la cámara hacia tu izquierda', ru: 'сдвиньте камеру влево (от вас)', ja: 'カメラを自分から見て左へ動かす', zh: '把摄像头往你的左边移' },
+    camToRight: { en: 'move the camera to your right', de: 'Kamera nach rechts rücken (von Ihnen aus)', it: 'sposta la fotocamera alla tua destra', es: 'mueve la cámara hacia tu derecha', ru: 'сдвиньте камеру вправо (от вас)', ja: 'カメラを自分から見て右へ動かす', zh: '把摄像头往你的右边移' },
+    calibrate: { en: 'calibrate', de: 'kalibrieren', it: 'calibra', es: 'calibrar', ru: 'калибровать', ja: '補正', zh: '校准' },
+    calibrateTip: { en: 'Calibrate: look straight into the camera lens for 3 seconds; that head angle then counts as 0° for this camera.', de: 'Kalibrieren: 3 Sekunden direkt in das Kameraobjektiv schauen; dieser Kopfwinkel zählt dann für diese Kamera als 0°.', it: "Calibra: guarda dritto nell'obiettivo per 3 secondi; quell'angolo della testa vale poi 0° per questa fotocamera.", es: 'Calibrar: mira directamente al objetivo de la cámara durante 3 segundos; ese ángulo de la cabeza contará como 0° para esta cámara.', ru: 'Калибровка: 3 секунды смотрите прямо в объектив; этот угол головы станет 0° для этой камеры.', ja: '補正：3秒間カメラのレンズを正面から見てください。その頭の角度がこのカメラの0°になります。', zh: '校准：直视摄像头镜头3秒；该头部角度将作为此摄像头的0°。' },
+    calLook: { en: 'Look straight into the camera lens…', de: 'Direkt in das Kameraobjektiv schauen …', it: "Guarda dritto nell'obiettivo…", es: 'Mira directamente al objetivo…', ru: 'Смотрите прямо в объектив…', ja: 'カメラのレンズを正面から見てください…', zh: '请直视摄像头镜头…' },
+    calDone: { en: 'Calibrated for this camera', de: 'Für diese Kamera kalibriert', it: 'Calibrato per questa fotocamera', es: 'Calibrado para esta cámara', ru: 'Откалибровано для этой камеры', ja: 'このカメラを補正しました', zh: '已为此摄像头校准' },
+    calFailed: { en: 'Calibration failed: keep your face in view, eyes open, looking into the lens', de: 'Kalibrierung fehlgeschlagen: Gesicht im Bild, Augen offen, ins Objektiv schauen', it: "Calibrazione non riuscita: volto inquadrato, occhi aperti, sguardo nell'obiettivo", es: 'Calibración fallida: cara a la vista, ojos abiertos, mirando al objetivo', ru: 'Калибровка не удалась: лицо в кадре, глаза открыты, взгляд в объектив', ja: '補正に失敗しました：顔を画面に入れ、目を開けてレンズを見てください', zh: '校准失败：请保持脸部在画面中、睁眼并看向镜头' },
+    camCloser: { en: 'move the camera closer', de: 'Kamera näher heranrücken', it: 'avvicina la fotocamera', es: 'acerca la cámara', ru: 'придвиньте камеру ближе', ja: 'カメラを近づける', zh: '把摄像头移近' },
     countIncomplete: { en: 'Count incomplete blinks', de: 'Unvollständige Blinzler zählen', it: 'Conta i battiti di ciglia incompleti', es: 'Contar parpadeos incompletos', ru: 'Учитывать неполные моргания', ja: '不完全なまばたきも数える', zh: '计入不完全眨眼' },
     countIncompleteOff: {
       en: 'only full blinks dismiss the smile',
@@ -1636,25 +1695,60 @@
 
   // "Detection: ● good" below the "count incomplete blinks" checkbox.
   const QUALITY_COLORS = { good: '#2da44e', fair: '#d4a72c', poor: '#cf222e' };
+  // What to do about each measure outside its "good" limit, worst first.
+  // The head angle to the camera depends on where the camera is, not where it
+  // points: pitch > 0 (forehead nearer the camera than the chin) means the
+  // camera looks down from above, so it should go lower; yaw > 0 (the face's
+  // left edge, point 454, further away) means the camera is off to your right.
+  function cameraMoves(q) {
+    const moves = [];
+    if (q.pitch > ANGLE_GOOD) moves.push([q.pitch / ANGLE_GOOD, q.pitchS > 0 ? 'camLower' : 'camHigher']);
+    if (q.yaw > ANGLE_GOOD) moves.push([q.yaw / ANGLE_GOOD, q.yawS > 0 ? 'camToLeft' : 'camToRight']);
+    if (q.gap < GAP_GOOD) moves.push([GAP_GOOD / Math.max(q.gap, 1), 'camCloser']);
+    return moves.sort((a, b) => b[0] - a[0]).map((m) => m[1]);
+  }
   function addQualityLine() {
     const box = document.getElementById('fsaux-incomplete');
-    if (!box || !quality || !running()) { const old = document.getElementById('fsaux-quality'); if (old && !running()) old.remove(); return; }
+    if (!box || !running()) { const old = document.getElementById('fsaux-quality'); if (old && !running()) old.remove(); return; }
     let line = document.getElementById('fsaux-quality');
     if (!line) {
       line = document.createElement('div');
       line.id = 'fsaux-quality';
       line.className = 'text textStyle_sm';
       line.style.cssText = 'margin-top:4px;font-size:13px;line-height:1.3';
+      // The line is rewritten every second; one listener for its link.
+      line.addEventListener('click', (e) => { if (e.target.closest('[data-fsaux-cal]')) { e.preventDefault(); startCalibration(); } });
       box.after(line);
     }
-    // The hint stays on one line (the Camera section has no room for two),
-    // cut off with "…" if needed; the full text shows on hover.
-    const want = '<span style="color:' + QUALITY_COLORS[quality.level] + '">●</span> ' + t('quality') + ': ' + t(quality.level) +
-      (quality.level === 'good' ? '' : '<div style="color:#57606a;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + t('qualityHint') + '</div>');
+    // Live while the window is open (last 2 s): level, eyelid gap in camera
+    // pixels and the head angle to the camera, sideways (↔) and up/down (↕),
+    // so the camera can be moved until it says good. Each measure is coloured
+    // by its own limit, so it shows which one to fix. Without fresh measures
+    // (no face, eyes closed, window just opened) a grey dash. The hint stays on one line (the Camera section
+    // has no room for two), cut off with "…" if needed; the full text shows on hover.
+    const q = noFace() ? null : live;
+    const col = (bad, poor) => (poor ? QUALITY_COLORS.poor : bad ? QUALITY_COLORS.fair : QUALITY_COLORS.good);
+    let want, hint = '';
+    const calLink = ' <a href="#" data-fsaux-cal style="color:#57606a;font-size:12px;text-decoration:underline">' + t('calibrate') + '</a>';
+    const msg = calibrating ? t('calLook') + ' ' + Math.max(1, Math.ceil((calibrating.until - Date.now()) / 1000)) + ' s'
+      : calMessage && Date.now() < calMessage.until ? t(calMessage.key) : null;
+    if (!q) want = '<span style="color:#8c959f">●</span> ' + t('quality') + ': —' + (msg ? '' : calLink);
+    else {
+      const parts = [
+        '<span style="color:' + col(q.gap < GAP_GOOD, q.gap < GAP_FAIR) + '">' + q.gap + ' px</span>',
+        '<span style="color:' + col(q.yaw > ANGLE_GOOD, q.yaw > ANGLE_FAIR) + '">↔ ' + q.yaw + '°</span>',
+        '<span style="color:' + col(q.pitch > ANGLE_GOOD, q.pitch > ANGLE_FAIR) + '">↕ ' + q.pitch + '°</span>',
+      ];
+      hint = cameraMoves(q).map(t).join(', ');
+      want = '<span style="color:' + QUALITY_COLORS[q.level] + '">●</span> ' + t('quality') + ': ' + t(q.level) +
+        ' <span style="color:#57606a;font-size:12px">· ' + parts.join(' · ') + '</span>' + (msg ? '' : calLink) +
+        (hint && !msg ? '<div style="color:#57606a;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + hint + '</div>' : '');
+    }
+    if (msg) want += '<div style="color:#0969da;font-size:12px">' + msg + '</div>';
     if (line.innerHTML !== want) line.innerHTML = want;
-    line.title = (quality.level === 'good' ? '' : t('qualityHint') + ' — ') + quality.gap + ' px, ' + quality.angle + '°';
+    line.title = msg ? '' : hint || t('calibrateTip');
   }
-  new MutationObserver(() => { if (quality && !document.getElementById('fsaux-quality')) addQualityLine(); }).observe(document.documentElement, { childList: true, subtree: true });
+  new MutationObserver(() => { if (running() && !document.getElementById('fsaux-quality')) addQualityLine(); }).observe(document.documentElement, { childList: true, subtree: true });
 
   // ---------- 7. "count incomplete blinks" checkbox ----------
   // Below the eye choice (L / R / LR). See passBlinkToApp() above.
