@@ -20,13 +20,17 @@
 ### 😊 Smarter reminders
 - **Accurate blink detection.** Blinks are measured from the shape of your eyelids, so the smile shows up when you really forgot to blink, not because the camera got confused.
 - **Complete vs. incomplete blinks.** Half blinks don't wet your eyes properly and are a common cause of dry eyes at the screen. Choose whether they count, and train yourself to blink fully.
-- **Handles awkward camera angles.** Laptop camera above the screen, external camera off to the side: eyeREST adapts. Choose **Any** eye if one eye is hard to see, and get a gentle hint when the camera angle is really bad.
+- **Handles awkward camera angles.** Laptop camera above the screen, external camera off to the side: eyeREST adapts. Choose **Any** eye if one eye is hard to see.
+- **Find the best camera spot.** Right under the eye selection, eyeREST shows live how well it sees your eyes, with your eye size in the picture and your head angle to the camera. When it isn't good, it says what to do: move the camera lower, higher, left, right or closer. A camera at a bad angle can miss half your blinks.
+- **One-click calibration.** Look into the lens for 3 seconds, and the angle readings fit your face and that camera. Each camera remembers its own.
 - **Knows when you look away.** Writing on paper or reading notes doesn't count against you.
+- **Keeps itself running.** If the camera hangs, delivers no picture or blink detection gets stuck, eyeREST recovers on its own, and Stop really turns the camera off.
 - **Tells you why the smile is up.** A small note at its bottom says when your face isn't detected, when the camera shows no picture, or when the camera angle is poor.
 - **A 4-second timer**, in addition to 3, 5, 10 and 15 seconds.
 
 ### 📊 See your progress
 - **Live counters** for total, complete and incomplete blinks, with the share of each, plus how often the smile reminded you, as smiles per minute.
+- **A violet icon when you blink a lot.** Above 30 blinks per minute, the menu-bar smile turns violet, a hint that your eyes may be irritated or tired. It turns green again at 27.
 - **Statistics straight from the menu bar menu**, without opening the window first.
 - **Your current blink rate** right in the menu bar menu (blinks per minute over the last 10 minutes), updating live while the menu is open.
 - **GitHub-style yearly charts:** how much of your screen time eyeREST was watching over you, and how often you blink, day by day, with 7-day trends.
@@ -60,7 +64,7 @@ After installing, macOS will probably ask for **camera access** again, because t
 - **Your settings stay.** The patched app takes eyeREST's data with it: on its first launch, macOS asks once whether eyeREST may access data from other apps (its own old sandbox data). Allow it.
 - **Your data stays on your Mac.** The patch stores its statistics locally, inside eyeREST's own data, and sends nothing anywhere.
 - **Statistics start when you install the patch.** Earlier days show as "no data".
-- **Blink counting is an estimate.** It's tuned on real counted blinks but not clinically validated, and very shallow eyelid movements aren't counted.
+- **Blink counting is an estimate.** It's tuned on real counted blinks but not clinically validated, and very shallow eyelid movements aren't counted. To check it with your camera: get the detection line to good, press **Reset**, blink 20 times, and the total should say about 20; then read for 30 seconds with your eyes open, and it should hardly move.
 
 ## Under the hood
 
