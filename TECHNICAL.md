@@ -13,7 +13,7 @@ eyeREST is a **Tauri 2** app: Rust using `tao` windows plus a WebKit UI. The pat
 - **Starts hidden, monitoring on.** At launch the main window stays hidden and monitoring starts by itself, even if it was stopped before quitting. The window does show at launch while the camera permission or the app's first-run intro is still pending.
 - **Run at startup** checkbox at the bottom of the Popup section, which is only as tall as its content. eyeREST then starts at login, and it appears in System Settings → General → Login Items like any other app.
 - **Menu-bar icon menu** (left or right click):
-  - a non-clickable line with the **current rate**: blinks per minute over the last 10 minutes (a sliding window over usable time), shown as soon as there is any usable time and updated live while the menu is open;
+  - a non-clickable line with the **current rate**: blinks per minute over the last 10 minutes (a sliding window over usable time), shown after 30 seconds of usable time and updated live while the menu is open;
   - **Open**, **Statistics** (opens the window showing the statistics), **Start** and **Stop** (greyed out when they don't apply);
   - **About eyeREST** (the app's info page; monitoring resumes after Close);
   - **Exit**.
@@ -175,6 +175,8 @@ window.addEventListener('load', async () => {
 ## Blink and gaze detection
 
 The app's face model (MediaPipe Face Landmarker, about 13 frames per second) builds 478 face points (468 face + 10 iris) per frame by pushing them one by one into an array. A wrapper around `Array.prototype.push` picks up the array when its 478th point arrives.
+
+Blink-rate time is accumulated between consecutive usable landmark frames, together with the blink count. Both ends must have valid eye geometry, monitoring running, the screen on and usable gaze; gaps above 1 second start a new interval. Intervals are split at minute boundaries for the live rate and at day/hour boundaries for statistics. The 10-second persistence/log timer no longer estimates this time from its final face state, so losing the face before a tick cannot discard the denominator while retaining its blinks. Screen-state and monitoring changes reset the timing interval. The live rate and violet icon need at least 30 seconds of usable time in the current window, so a single early blink cannot trigger a high-rate warning during startup. Run `node --test tests/blink-rate.test.cjs` for the accounting and detector regression checks.
 
 - **Blink:** the eye aspect ratio (EAR = eyelid gap / eye width, in 3D with MediaPipe's z; points 33/160/158/133/153/144 and 362/385/387/263/373/380), relative to its usual value, which follows open-eye frames over about 2 s.
   - Which eye counts follows the eye selection: **L** or **R** only that eye (MediaPipe's left eye, points 362…, or its right eye, points 33…, the same mapping the app uses); **LR** both together (average, as in the app); **Any** whichever eye closes further.

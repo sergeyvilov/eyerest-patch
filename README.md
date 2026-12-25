@@ -32,7 +32,7 @@
 - **Live counters** for total, complete and incomplete blinks, with the share of each, plus how often the smile reminded you, as smiles per minute.
 - **A violet icon when you blink a lot.** Above 30 blinks per minute, the menu-bar smile turns violet, a hint that your eyes may be irritated or tired. It turns green again at 27.
 - **Statistics straight from the menu bar menu**, without opening the window first.
-- **Your current blink rate** right in the menu bar menu (blinks per minute over the last 10 minutes), updating live while the menu is open.
+- **Your current blink rate** right in the menu bar menu (blinks per minute over the last 10 minutes), available after 30 seconds of usable tracking and updating live while the menu is open.
 - **GitHub-style yearly charts:** how much of your screen time eyeREST was watching over you, and how often you blink, day by day, with 7-day trends.
 - **Zoomable line charts:** from a whole year down to a single day, hour by hour. Drag to move in time, scroll to zoom.
 - **One-click copy** of the current view as an image, ready to paste anywhere.

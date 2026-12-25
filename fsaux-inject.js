@@ -646,9 +646,13 @@
     const usable = now - lastDownAt > DOWN_HOLD && now - resumeAt > GAP_HOLD;
     if (usable) usableFrames++;
 
+    // Measure time alongside the frames and blinks, rather than charging a
+    // whole 10-second timer interval according to its final face state.
+    const validEyes = eL > 0 && eR > 0 && isFinite(eL) && isFinite(eR);
+    const measured = recordMeasuredFrame(now, usable && validEyes && screenOn && running());
     // Degenerate face points (seen while the face is lost and found again)
     // can give a zero eye width; such frames say nothing about the eyelids.
-    if (!(eL > 0 && eR > 0 && isFinite(eL) && isFinite(eR))) return;
+    if (!validEyes) return;
     if (!baseL) { baseL = eL; baseR = eR; }
     let rL = eL / baseL, rR = eR / baseR;
     let ratio = eyes === 'L' ? rL : eyes === 'R' ? rR : eyes === EYE_ANY ? Math.min(rL, rR) : (rL + rR) / 2;
@@ -686,7 +690,7 @@
     if (full) blinkFull++;
     if (running()) { sessionTotal++; if (full) sessionFull++; updateCounters(); }
     passBlinkToApp(now, full);
-    if (!usable || !running()) return;
+    if (!measured) return;
     const d = today();
     d.blinks = (d.blinks || 0) + 1;
     if (full) d.fullBlinks = (d.fullBlinks || 0) + 1;
@@ -802,22 +806,16 @@
       const m = h.cfg[k] || (h.cfg[k] = {});
       m[v] = (m[v] || 0) + dt;
     }
-    if (!noFace()) {
-      d.blinkSec = (d.blinkSec || 0) + dt * usableShare;
-      h.blinkSec = (h.blinkSec || 0) + dt * usableShare;
-      d.smileSec = (d.smileSec || 0) + dt * usableShare;
-      h.smileSec = (h.smileSec || 0) + dt * usableShare;
-      rateBucket().sec += dt * usableShare;
-    }
     saveStats();
   }, TICK_MS);
 
   // Current blink rate (last RATE_WINDOW minutes), for the menu-bar menu: per-minute buckets
   // of counted blinks and usable seconds (as for the statistics).
   const RATE_WINDOW = 10;  // minutes
+  const RATE_MIN_SEC = 30; // a fraction of a second cannot establish a blink rate
   const rateBuckets = new Map();
-  function rateBucket() {
-    const m = Math.floor(Date.now() / 60000);
+  function rateBucket(at = Date.now()) {
+    const m = Math.floor(at / 60000);
     if (!rateBuckets.has(m)) {
       rateBuckets.set(m, { blinks: 0, sec: 0 });
       for (const k of rateBuckets.keys()) if (k <= m - RATE_WINDOW) rateBuckets.delete(k);
@@ -828,8 +826,35 @@
     const m = Math.floor(Date.now() / 60000);
     let blinks = 0, sec = 0;
     for (const [k, b] of rateBuckets) if (k > m - RATE_WINDOW) { blinks += b.blinks; sec += b.sec; }
-    // Shown as soon as there is any usable time (no minimum, unlike the statistics).
-    return sec > 0 ? Math.round(blinks / (sec / 60)) : null;
+    // Let the estimate settle before showing a rate or colouring the icon.
+    return sec >= RATE_MIN_SEC ? Math.round(blinks / (sec / 60)) : null;
+  }
+
+  // Only consecutive usable frames contribute time. Missing frames, screen
+  // lock, Stop and invalid geometry cannot add blinks without matching time,
+  // or make a later timer tick discard time already measured. Frame gaps
+  // above 1 s start a new interval, as in onLandmarks' resume guard.
+  let measuredAt = null, measuredUsable = false;
+  function recordMeasuredFrame(now, usable) {
+    const measured = usable && measuredUsable && measuredAt !== null && now > measuredAt && now - measuredAt <= 1000;
+    if (measured) {
+      let at = measuredAt;
+      while (at < now) {
+        // Split at minute boundaries, which also splits local days/hours.
+        const end = Math.min(now, (Math.floor(at / 60000) + 1) * 60000);
+        const sec = (end - at) / 1000;
+        const date = new Date(at), d = dayEntry(dayKey(date)), h = hourEntry(hourKey(date));
+        d.blinkSec = (d.blinkSec || 0) + sec;
+        h.blinkSec = (h.blinkSec || 0) + sec;
+        d.smileSec = (d.smileSec || 0) + sec;
+        h.smileSec = (h.smileSec || 0) + sec;
+        rateBucket(at).sec += sec;
+        at = end;
+      }
+    }
+    measuredAt = now;
+    measuredUsable = usable;
+    return measured;
   }
 
   // Every time the smile appears (fsaux.m), except the no-face smile.
@@ -847,7 +872,10 @@
     h.smileCount = (h.smileCount || 0) + 1;
     saveStats();
   };
-  window.__fsaux.screenOn = (on) => { screenOn = on; lastTick = Date.now(); };
+  window.__fsaux.screenOn = (on) => {
+    screenOn = on; lastTick = Date.now();
+    measuredAt = null; measuredUsable = false;
+  };
   window.__fsaux.screenTime = ({ first, firstHour, days, hours }) => {
     for (const [k, sec] of Object.entries(days)) {
       // The log only reaches back about a week; keep what older runs saw.
@@ -1482,6 +1510,7 @@
   let wasRunning = false;
   workerInterval(() => {
     const r = running();
+    if (r !== wasRunning) { measuredAt = null; measuredUsable = false; }
     if (r && !wasRunning) { sessionTotal = 0; sessionFull = 0; updateCounters(); }
     wasRunning = r;
   }, 500);
