@@ -30,7 +30,10 @@
 
 ### 📊 See your progress
 - **Live counters** for total, complete and incomplete blinks, with the share of each, plus how often the smile reminded you, as smiles per minute.
-- **A violet icon when you blink a lot.** Above 30 blinks per minute, the menu-bar smile turns violet, a hint that your eyes may be irritated or tired. It turns green again at 27.
+- **A colour scale for the menu-bar smile.** Red at 0 blinks/min fades through orange and amber to green at 15–20. Above 20 it shifts through teal and blue to violet at 40 or more. Open the menu for the exact rate. The green band follows the adult range reported by [TFOS DEWS II](https://tfosdewsreport.org/report-pathophysiology/106_36/en/) under standard indoor conditions. Focused screen work can lower blink rate.
+
+  ![Menu-bar smile colours by blink rate](screenshots/blink-palette.svg)
+
 - **Statistics straight from the menu bar menu**, without opening the window first.
 - **Your current blink rate** right in the menu bar menu (blinks per minute over the last 10 minutes), available after 30 seconds of usable tracking and updating live while the menu is open.
 - **GitHub-style yearly charts:** how much of your screen time eyeREST was watching over you, and how often you blink, day by day, with 7-day trends.

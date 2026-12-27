@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="148" viewBox="0 0 800 148" role="img" aria-label="Blink rate colour scale from red at zero through green at 15 to 20 to violet at 40 or more">
+<rect width="800" height="148" rx="16" fill="#192434"/>
+<g font-family="Helvetica,Arial,sans-serif" fill="#f3f6ff" text-anchor="middle">
+<text x="400" y="28" font-size="13" letter-spacing="2">BLINKS PER MINUTE</text>
+<g transform="translate(64 62)">
+<rect x="-32" y="-15" width="64" height="30" rx="8" fill="#ee4042"/>
+<circle cx="-13" cy="-3" r="4"/><circle cx="13" cy="-3" r="4"/>
+<path d="M-6 3 Q0 11 6 3" fill="none" stroke="white" stroke-width="2.3" stroke-linecap="round"/>
+<text y="44" font-size="18">0</text></g>
+<g transform="translate(160 62)">
+<rect x="-32" y="-15" width="64" height="30" rx="8" fill="#f97b24"/>
+<circle cx="-13" cy="-3" r="4"/><circle cx="13" cy="-3" r="4"/>
+<path d="M-6 3 Q0 11 6 3" fill="none" stroke="white" stroke-width="2.3" stroke-linecap="round"/>
+<text y="44" font-size="18">6</text></g>
+<g transform="translate(256 62)">
+<rect x="-32" y="-15" width="64" height="30" rx="8" fill="#e8af18"/>
+<circle cx="-13" cy="-3" r="4"/><circle cx="13" cy="-3" r="4"/>
+<path d="M-6 3 Q0 11 6 3" fill="none" stroke="white" stroke-width="2.3" stroke-linecap="round"/>
+<text y="44" font-size="18">10</text></g>
+<g transform="translate(352 62)">
+<rect x="-32" y="-15" width="64" height="30" rx="8" fill="#24b959"/>
+<circle cx="-13" cy="-3" r="4"/><circle cx="13" cy="-3" r="4"/>
+<path d="M-6 3 Q0 11 6 3" fill="none" stroke="white" stroke-width="2.3" stroke-linecap="round"/>
+<text y="44" font-size="18">15</text></g>
+<g transform="translate(448 62)">
+<rect x="-32" y="-15" width="64" height="30" rx="8" fill="#24b959"/>
+<circle cx="-13" cy="-3" r="4"/><circle cx="13" cy="-3" r="4"/>
+<path d="M-6 3 Q0 11 6 3" fill="none" stroke="white" stroke-width="2.3" stroke-linecap="round"/>
+<text y="44" font-size="18">20</text></g>
+<g transform="translate(544 62)">
+<rect x="-32" y="-15" width="64" height="30" rx="8" fill="#0db1af"/>
+<circle cx="-13" cy="-3" r="4"/><circle cx="13" cy="-3" r="4"/>
+<path d="M-6 3 Q0 11 6 3" fill="none" stroke="white" stroke-width="2.3" stroke-linecap="round"/>
+<text y="44" font-size="18">26</text></g>
+<g transform="translate(640 62)">
+<rect x="-32" y="-15" width="64" height="30" rx="8" fill="#3d84f8"/>
+<circle cx="-13" cy="-3" r="4"/><circle cx="13" cy="-3" r="4"/>
+<path d="M-6 3 Q0 11 6 3" fill="none" stroke="white" stroke-width="2.3" stroke-linecap="round"/>
+<text y="44" font-size="18">33</text></g>
+<g transform="translate(736 62)">
+<rect x="-32" y="-15" width="64" height="30" rx="8" fill="#a259ff"/>
+<circle cx="-13" cy="-3" r="4"/><circle cx="13" cy="-3" r="4"/>
+<path d="M-6 3 Q0 11 6 3" fill="none" stroke="white" stroke-width="2.3" stroke-linecap="round"/>
+<text y="44" font-size="18">40+</text></g>
+<defs><linearGradient id="scale">
+<stop offset="0.0435" stop-color="#ee4042"/>
+<stop offset="0.1739" stop-color="#f97b24"/>
+<stop offset="0.3043" stop-color="#e8af18"/>
+<stop offset="0.4348" stop-color="#24b959"/>
+<stop offset="0.5652" stop-color="#24b959"/>
+<stop offset="0.6957" stop-color="#0db1af"/>
+<stop offset="0.8261" stop-color="#3d84f8"/>
+<stop offset="0.9565" stop-color="#a259ff"/>
+</linearGradient></defs><rect x="32" y="122" width="736" height="6" rx="3" fill="url(#scale)"/></g></svg>
