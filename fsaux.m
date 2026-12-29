@@ -529,18 +529,21 @@ static NSDictionary *fsaux_screenTimeFromLog(NSString *log) {
     NSMutableDictionary<NSString *, NSNumber *> *days = [NSMutableDictionary dictionary];
     NSMutableDictionary<NSString *, NSNumber *> *hours = [NSMutableDictionary dictionary];
 
-    // Split each screen-on interval at hour boundaries (day boundaries are
-    // hour boundaries too) and add it up per local day and per local hour.
+    // Six ten-minute screen totals per local hour for the 20/30 minute charts.
+    NSMutableDictionary<NSString *, NSMutableArray *> *slots = [NSMutableDictionary dictionary];
     __block NSDate *onSince = nil, *first = nil;
     void (^addRange)(NSDate *, NSDate *) = ^(NSDate *a, NSDate *b) {
         while ([a compare:b] == NSOrderedAscending) {
-            NSDateComponents *c = [cal components:NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay | NSCalendarUnitHour fromDate:a];
-            NSDate *next = [cal dateByAddingUnit:NSCalendarUnitHour value:1 toDate:[cal dateFromComponents:c] options:0];
+            NSDateComponents *c = [cal components:NSCalendarUnitMinute | NSCalendarUnitSecond fromDate:a];
+            NSInteger slot = c.minute / 10;
+            NSDate *next = [a dateByAddingTimeInterval:(10 - c.minute % 10) * 60 - c.second];
             NSDate *end = [next compare:b] == NSOrderedAscending ? next : b;
             NSTimeInterval sec = [end timeIntervalSinceDate:a];
             NSString *d = [dayFmt stringFromDate:a], *h = [hourFmt stringFromDate:a];
             days[d] = @(days[d].doubleValue + sec);
             hours[h] = @(hours[h].doubleValue + sec);
+            if (!slots[h]) slots[h] = [@[@0, @0, @0, @0, @0, @0] mutableCopy];
+            slots[h][slot] = @([slots[h][slot] doubleValue] + sec);
             a = end;
         }
     };
@@ -554,7 +557,7 @@ static NSDictionary *fsaux_screenTimeFromLog(NSString *log) {
     }
     if (onSince) addRange(onSince, [NSDate date]);
     if (!first) return nil;
-    return @{@"first": [dayFmt stringFromDate:first], @"firstHour": [hourFmt stringFromDate:first], @"days": days, @"hours": hours};
+    return @{@"first": [dayFmt stringFromDate:first], @"firstHour": [hourFmt stringFromDate:first], @"days": days, @"hours": hours, @"slots": slots};
 }
 
 static void fsaux_sendScreenTime(void) {

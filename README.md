@@ -37,7 +37,7 @@
 - **Statistics straight from the menu bar menu**, without opening the window first.
 - **Your current blink rate** right in the menu bar menu (blinks per minute over the last 10 minutes), available after 30 seconds of usable tracking and updating live while the menu is open.
 - **GitHub-style yearly charts:** how much of your screen time eyeREST was watching over you, and how often you blink, day by day, with 7-day trends.
-- **Zoomable line charts:** from a whole year down to a single day, hour by hour. Drag to move in time, scroll to zoom.
+- **Zoomable line charts:** from a whole year down to a single day. In **1D**, choose **20, 30 or 60 minutes** per point. The chart remembers your choice and starts at 30 minutes. Older data stays hourly. Drag to move in time, scroll to zoom.
 - **One-click copy** of the current view as an image, ready to paste anywhere.
 - **CSV export** with hourly data and the settings in effect, ready for your own analysis.
 

@@ -447,6 +447,30 @@
     return hourEntry(k);
   };
 
+  // Store raw totals, not averages. Ten minutes divides both chart intervals.
+  // Keep the slots with their hour so older records remain readable as-is.
+  const SLOT_MS = 600000;
+  const slotFor = (h, i) => {
+    const slots = h.slots || (h.slots = []);
+    return slots[i] || (slots[i] = { track: 0, screen: 0, fullBlinks: 0 });
+  };
+  function detailAt(date) {
+    const key = hourKey(date);
+    // One digit (0–5) appended to the fixed-width local hour key.
+    const i = Math.floor(date.getMinutes() / 10);
+    if (!stats.detailSince || key + i < stats.detailSince) stats.detailSince = key + i;
+    return slotFor(hourEntry(key), i);
+  }
+  function recordDetailTrack(start, end) {
+    while (start < end) {
+      const d = new Date(start);
+      const elapsed = (d.getMinutes() % 10 * 60 + d.getSeconds()) * 1000 + d.getMilliseconds();
+      const next = Math.min(end, start + SLOT_MS - elapsed);
+      detailAt(d).track += (next - start) / 1000;
+      start = next;
+    }
+  }
+
   // Blinks and looking down, from MediaPipe's 478 face points
   // (468 face + 10 iris), which the app's face model builds every processed
   // frame (~13/s) by pushing them one by one into an array; the array is
@@ -691,12 +715,10 @@
     if (running()) { sessionTotal++; if (full) sessionFull++; updateCounters(); }
     passBlinkToApp(now, full);
     if (!measured) return;
-    const d = today();
-    d.blinks = (d.blinks || 0) + 1;
-    if (full) d.fullBlinks = (d.fullBlinks || 0) + 1;
-    const h = thisHour();
-    h.blinks = (h.blinks || 0) + 1;
-    if (full) h.fullBlinks = (h.fullBlinks || 0) + 1;
+    for (const e of [today(), thisHour(), detailAt(new Date(now))]) {
+      e.blinks = (e.blinks || 0) + 1;
+      if (full) e.fullBlinks = (e.fullBlinks || 0) + 1;
+    }
     rateBucket().blinks++;
   }
 
@@ -796,6 +818,7 @@
     const h = thisHour();
     d.track += dt;
     h.track += dt;
+    recordDetailTrack(now - dt * 1000, now);
     if (cameraLabel) { h.cams = h.cams || {}; h.cams[cameraLabel] = (h.cams[cameraLabel] || 0) + dt; }
     // Settings in effect, in seconds per value, for the CSV export.
     let cfg = {};
@@ -846,6 +869,8 @@
         const date = new Date(at), d = dayEntry(dayKey(date)), h = hourEntry(hourKey(date));
         d.blinkSec = (d.blinkSec || 0) + sec;
         h.blinkSec = (h.blinkSec || 0) + sec;
+        const slot = detailAt(date);
+        slot.blinkSec = (slot.blinkSec || 0) + sec;
         d.smileSec = (d.smileSec || 0) + sec;
         h.smileSec = (h.smileSec || 0) + sec;
         rateBucket(at).sec += sec;
@@ -870,13 +895,15 @@
     const d = today(), h = thisHour();
     d.smileCount = (d.smileCount || 0) + 1;
     h.smileCount = (h.smileCount || 0) + 1;
+    const slot = detailAt(new Date(now));
+    slot.smileCount = (slot.smileCount || 0) + 1;
     saveStats();
   };
   window.__fsaux.screenOn = (on) => {
     screenOn = on; lastTick = Date.now();
     measuredAt = null; measuredUsable = false;
   };
-  window.__fsaux.screenTime = ({ first, firstHour, days, hours }) => {
+  window.__fsaux.screenTime = ({ first, firstHour, days, hours, slots }) => {
     for (const [k, sec] of Object.entries(days)) {
       // The log only reaches back about a week; keep what older runs saw.
       const d = dayEntry(k);
@@ -885,6 +912,14 @@
     for (const [k, sec] of Object.entries(hours || {})) {
       const h = hourEntry(k);
       if (k > firstHour) h.screen = sec; else h.screen = Math.max(h.screen, sec);
+      if (slots && slots[k] && stats.detailSince) {
+        slots[k].forEach((seconds, i) => {
+          // Never display zero coverage for a slot before collection started.
+          if (k + i < stats.detailSince || (!seconds && !(h.slots && h.slots[i]))) return;
+          const slot = slotFor(h, i);
+          slot.screen = k > firstHour ? seconds : Math.max(slot.screen, seconds);
+        });
+      }
     }
     saveStats();
     if (panel && !panel.hidden) renderStats();
@@ -1225,13 +1260,25 @@
   }
 
   // ---------- statistics: calendar (GitHub grid) or line chart ----------
-  // The chart zooms from a year (one point per day) to a day (one point per
-  // hour; hourly from a week down). Drag or ◀ ▶ moves in time, the mouse
+  // The chart zooms from a year down to 20-minute points in a day.
+  // Drag or ◀ ▶ moves in time, the mouse
   // wheel zooms. "Copy" puts the shown view on the clipboard as an image
   // (fsaux.m takes a snapshot of the page).
   const VIEW_KEY = 'fsaux-stats-view';
   let statsView = (() => { try { return localStorage.getItem(VIEW_KEY) === 'chart' ? 'chart' : 'grid'; } catch (e) { return 'grid'; } })();
   const ZOOMS = [365, 91, 30, 7, 1];  // days shown
+  const DAY_STEPS = [60, 30, 20];
+  const STEP_KEY = 'fsaux-chart-minutes';
+  let dayMinutes = 30;
+  try {
+    const saved = Number(localStorage.getItem(STEP_KEY));
+    if (DAY_STEPS.includes(saved)) dayMinutes = saved;
+  } catch (e) {}
+  function setDayMinutes(value) {
+    dayMinutes = value;
+    try { localStorage.setItem(STEP_KEY, String(value)); } catch (e) {}
+    renderStats();
+  }
   let zoom = 2;                      // index into ZOOMS (1 month)
   let chartEnd = null;               // end of the shown range (ms); null = now
   const HOUR = 3600000, DAY = 24 * HOUR;
@@ -1259,16 +1306,28 @@
       left.append(segButton('◀', false, () => panChart(-0.5)));
       ZOOMS.forEach((days, i) => left.append(segButton(t('zoom' + i), i === zoom, () => { zoom = i; renderStats(); })));
       left.append(segButton('▶', false, () => panChart(0.5)));
-      const range = document.createElement('span');
-      range.className = 'fsaux-chart-range';
-      range.style.cssText = 'margin-left:8px;font-size:12px;color:#57606a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:190px';
-      left.append(range);
+      if (ZOOMS[zoom] === 1) {
+        const unit = t('min');
+        for (const m of DAY_STEPS) {
+          const b = segButton(m + ' ' + unit, dayMinutes === m, () => setDayMinutes(m));
+          b.style.paddingInline = '6px';
+          if (m === DAY_STEPS[0]) b.style.marginLeft = '6px';
+          left.append(b);
+        }
+      } else {
+        const range = document.createElement('span');
+        range.className = 'fsaux-chart-range';
+        range.style.cssText = 'margin-left:8px;font-size:12px;color:#57606a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:190px';
+        left.append(range);
+      }
     }
     right.append(segButton(t('viewGrid'), statsView === 'grid', () => setView('grid')), segButton(t('viewChart'), statsView === 'chart', () => setView('chart')));
     const copy = segButton(t('copy'), false, copyView);
     copy.classList.add('fsaux-copy');
     copy.style.marginLeft = '10px';
     right.append(copy);
+    left.style.minWidth = '0';
+    right.style.flexShrink = '0';
     bar.append(left, right);
   }
   function copyView() {
@@ -1289,19 +1348,38 @@
     renderStats();
   }
 
-  // Points of one series: {t (ms, middle of the bucket), v, d (raw entry)}.
-  function chartPoints(start, end, hourly, which) {
+  function combineSlots(h, first, count) {
+    const d = { track: 0, screen: 0, blinkSec: 0, blinks: 0, fullBlinks: 0, smileCount: 0 };
+    for (let i = first; i < first + count; i++) {
+      const slot = h.slots[i];
+      if (slot) for (const key of Object.keys(d)) d[key] += slot[key] || 0;
+    }
+    d.smileSec = d.blinkSec;
+    return d;
+  }
+  // Older hours have no detail. Keep a single hourly point for those.
+  function chartPoints(start, end, minutes, which) {
     const pts = [];
-    if (hourly) {
-      for (let s = new Date(start); s < end; s = new Date(s.getTime() + HOUR)) {
-        s.setMinutes(0, 0, 0);
-        const k = hourKey(s), h = stats.hours[k];
+    if (minutes) {
+      const first = new Date(start);
+      first.setMinutes(0, 0, 0);
+      for (let at = first.getTime(); at < end; at += HOUR) {
+        const k = hourKey(new Date(at)), h = stats.hours[k];
         const known = h && stats.hoursSince && k >= stats.hoursSince;
-        let v = null;
-        if (which === 'cov') v = known && h.screen >= 60 ? Math.min(100, (100 * h.track) / h.screen) : null;
-        else if (which === 'smile') v = known ? smileRate(h, 120) : null;
-        else v = known && h.blinkSec >= 120 ? blinkKind(h, which) / (h.blinkSec / 60) : null;
-        pts.push({ t: s.getTime() + HOUR / 2, v, d: h, hour: true });
+        const step = h && h.slots ? minutes : 60;
+        for (let m = 0; m < 60; m += step) {
+          const from = at + m * 60000, to = from + step * 60000;
+          if (to <= start || from >= end) continue;
+          const d = known && step < 60 ? combineSlots(h, m / 10, step / 10) : h;
+          let v = null;
+          if (known && which === 'cov') v = coverage(d);
+          else if (known && which === 'smile') v = smileRate(d, 120);
+          else if (known && d.blinkSec >= 120) {
+            const n = blinkKind(d, which);
+            if (n != null) v = n / (d.blinkSec / 60);
+          }
+          pts.push({ t: (Math.max(start, from) + Math.min(end, to)) / 2, from, to, v, d });
+        }
       }
     } else {
       for (let s = new Date(start); s < end; s.setDate(s.getDate() + 1)) {
@@ -1330,8 +1408,9 @@
   function xTicks(start, end, days) {
     const ticks = [], fmt = (d, o) => d.toLocaleDateString(locale(), o);
     if (days <= 1) {
-      for (let d = new Date(start); d <= end; d = new Date(d.getTime() + HOUR)) {
-        d.setMinutes(0, 0, 0);
+      const first = new Date(start);
+      first.setMinutes(0, 0, 0);
+      for (let d = first; d <= end; d = new Date(d.getTime() + HOUR)) {
         if (d >= start && d.getHours() % 3 === 0) ticks.push([d.getTime(), d.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' })]);
       }
     } else {
@@ -1361,7 +1440,7 @@
     }
     for (const [ms, label] of ticksX) {
       el('line', { x1: x(ms), x2: x(ms), y1: T, y2: H - B, stroke: '#f3f4f6' });
-      el('text', { x: x(ms), y: H - 6, 'text-anchor': 'middle', 'font-size': 10, fill: '#57606a' }).textContent = label;
+      el('text', { x: Math.min(W - 30, x(ms)), y: H - 6, 'text-anchor': 'middle', 'font-size': 10, fill: '#57606a' }).textContent = label;
     }
     for (const { pts, color, dash, describe } of series) {
       // Line with gaps where there's no data.
@@ -1376,7 +1455,7 @@
       for (const p of pts) {
         if (p.v == null) continue;
         const c = el('circle', { cx: x(p.t), cy: y(Math.min(p.v, yMax)), r, fill: color });
-        const when = p.hour ? new Date(p.t - HOUR / 2).toLocaleString(locale(), { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : fmtDate(new Date(p.t));
+        const when = p.from != null ? new Date(p.from).toLocaleString(locale(), { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + ' – ' + new Date(p.to).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' }) : fmtDate(new Date(p.t));
         c.addEventListener('mouseenter', () => { c.setAttribute('r', r + 2); showTip(c, when + ': ' + describe(p)); });
         c.addEventListener('mouseleave', () => { c.setAttribute('r', r); hideTip(); });
       }
@@ -1395,28 +1474,32 @@
       if (wheelLock) return;
       wheelLock = true;
       workerTimeout(() => { wheelLock = false; }, 250);
-      const next = Math.max(0, Math.min(ZOOMS.length - 1, zoom + (e.deltaY < 0 ? 1 : -1)));
+      const direction = e.deltaY < 0 ? 1 : -1;
+      if (ZOOMS[zoom] === 1) {
+        const step = DAY_STEPS[DAY_STEPS.indexOf(dayMinutes) + direction];
+        if (step) return setDayMinutes(step);
+      }
+      const next = Math.max(0, Math.min(ZOOMS.length - 1, zoom + direction));
       if (next !== zoom) { zoom = next; renderStats(); }
     }, { passive: false });
     return svg;
   }
   let wheelLock = false;
   function renderChart(body) {
-    const days = ZOOMS[zoom], hourly = days <= 7;
+    const days = ZOOMS[zoom], minutes = days === 1 ? dayMinutes : days === 7 ? 60 : 0;
     const end = new Date(chartEnd || Date.now());
     const start = new Date(end.getTime() - days * DAY);
     const ticks = xTicks(start, end, days);
-    const cov = chartPoints(start.getTime(), end.getTime(), hourly, 'cov');
-    const bl = chartPoints(start.getTime(), end.getTime(), hourly, 'blink');
-    const full = chartPoints(start.getTime(), end.getTime(), hourly, 'full');
-    const part = chartPoints(start.getTime(), end.getTime(), hourly, 'part');
-    const smiles = chartPoints(start.getTime(), end.getTime(), hourly, 'smile');
+    const cov = chartPoints(start.getTime(), end.getTime(), minutes, 'cov');
+    const bl = chartPoints(start.getTime(), end.getTime(), minutes, 'blink');
+    const full = chartPoints(start.getTime(), end.getTime(), minutes, 'full');
+    const part = chartPoints(start.getTime(), end.getTime(), minutes, 'part');
+    const smiles = chartPoints(start.getTime(), end.getTime(), minutes, 'smile');
     const maxRate = Math.max(0, ...bl.filter((p) => p.v != null).map((p) => p.v));
-    const range = panel.querySelector('.fsaux-chart-range');
-    if (range) {
-      const o = days <= 1 ? { day: 'numeric', month: 'short', hour: 'numeric' } : { day: 'numeric', month: 'short', year: 'numeric' };
-      range.textContent = start.toLocaleString(locale(), o) + ' – ' + end.toLocaleString(locale(), o);
-    }
+    const dateFormat = days === 1 ? { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' } : { day: 'numeric', month: 'short', year: 'numeric' };
+    const range = days === 1 ? document.createElement('span') : panel.querySelector('.fsaux-chart-range');
+    if (days === 1) range.style.cssText = 'margin-left:auto;font-size:12px;color:#57606a';
+    range.textContent = start.toLocaleString(locale(), dateFormat) + ' – ' + end.toLocaleString(locale(), dateFormat);
     const head = (title, legend) => {
       const h = document.createElement('div');
       h.style.cssText = 'display:flex;align-items:baseline;gap:14px;margin:6px 0 4px';
@@ -1435,8 +1518,10 @@
     };
     const perMin = (p) => Math.round(p.v) + t('perMin');
     const BLUE = '#08306b', LIGHT = '#4f9bd9', ORANGE = '#f0782b', PURPLE = '#8250df', DASH = '5 4', DOTS = '1 4';
+    const coverageHead = head(t('covTitle'));
+    if (days === 1) coverageHead.append(range);
     body.append(
-      head(t('covTitle')),
+      coverageHead,
       lineChart([{ pts: cov, color: '#30a14e', describe: (p) => Math.round(p.v) + ' %' + (p.d ? ' (' + fmtDur(p.d.track) + ' ' + t('of') + ' ' + fmtDur(p.d.screen) + ')' : '') }],
         start.getTime(), end.getTime(), 100, ticks),
       head(t('blinkTitle'), [[BLUE, '', t('totalBlinks')], [LIGHT, '', t('fullBlinks')], [ORANGE, DASH, t('partBlinks')], [PURPLE, DOTS, t('smiles')]]),

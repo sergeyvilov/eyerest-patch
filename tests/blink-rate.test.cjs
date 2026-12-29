@@ -25,13 +25,14 @@ function harness(start = Date.UTC(2026, 11, 25, 12)) {
   vm.runInContext(`
     const window = { __fsaux: {} };
     const localStorage = { getItem: () => '{}' };
-    const days = {}, hours = {};
+    const days = {}, hours = {}, stats = {days,hours,hoursSince:""};
     const dayKey = (d) => [d.getFullYear(), d.getMonth() + 1, d.getDate()].join('-');
     const hourKey = (d) => dayKey(d) + ' ' + d.getHours();
     const dayEntry = (k) => days[k] || (days[k] = {track: 0});
     const hourEntry = (k) => hours[k] || (hours[k] = {track: 0});
     const today = () => dayEntry(dayKey(new Date()));
     const thisHour = () => hourEntry(hourKey(new Date()));
+    const showing = false, panel = null, exportPending = false;
     const TICK_MS = 10000;
     let active = true, missing = false;
     const running = () => active, noFace = () => missing;
@@ -43,13 +44,17 @@ function harness(start = Date.UTC(2026, 11, 25, 12)) {
     const countIncomplete = () => true;
     let restarting = false, cameraLabel = '', fullOnly = false;
     const pendingRequests = new Set(), restartMonitoring = () => {};
-  ` + section('  const BLINK_CLOSED =', '  const P =') + `
+  ` + section('  const SLOT_MS =', '  // Blinks and looking down,')
+    + section('  const BLINK_CLOSED =', '  const P =') + `
     usualPitch = usualIris = 0;
     baseL = baseR = 1;
   ` + section('  const RATE_WINDOW =', '  // Every time the smile appears')
     + section('  let lastLandmarks =', '  // The app decides when the smile appears')
     + section('  let screenOn = true;', '  // Current blink rate (last RATE_WINDOW')
-    + section('  window.__fsaux.screenOn =', '  window.__fsaux.screenTime =') + `
+    + section('  window.__fsaux.smileShown =', '  const requestScreenTime =')
+    + section('  function coverage(', '  const smileText =')
+    + section('  const ZOOMS =', '  function setView(')
+    + section('  function combineSlots(', '  function niceMax(') + `
     this.frame = (ratio = 1, down = false) => onLandmarks({L: ratio, R: ratio, down});
     this.state = () => ({total: sessionTotal, blinks: today().blinks || 0,
       seconds: today().blinkSec || 0, rate: currentRate()});
@@ -58,6 +63,14 @@ function harness(start = Date.UTC(2026, 11, 25, 12)) {
     this.setScreen = window.__fsaux.screenOn;
     this.buckets = () => Array.from(rateBuckets.values(), (b) => ({...b}));
     this.days = days; this.hours = hours;
+    this.screenTime = window.__fsaux.screenTime;
+    this.smile = window.__fsaux.smileShown;
+    this.chart = chartPoints;
+    this.hour = (at) => {
+      const k = hourKey(new Date(at));
+      if (!stats.hoursSince) stats.hoursSince = k;
+      return hourEntry(k);
+    };
   `, context);
   return {
     ...context,
@@ -169,4 +182,61 @@ test('measured intervals split across minute, hour and local midnight', () => {
   near(h.buckets().reduce((s, b) => s + b.sec, 0), 4 - 14 / 13);
   near(hours[0].blinkSec, days[0].blinkSec);
   near(hours[1].blinkSec, days[1].blinkSec);
+});
+
+test('1D combines 10-minute totals by measured time for all five series', () => {
+  const start = new Date(2026, 11, 25, 12).getTime(), end = start + 3600000;
+  const h = harness(start);
+  const hour = h.hour(start);
+  Object.assign(hour, {blinkSec: 720, blinks: 120, slots: [
+    {blinkSec: 60, blinks: 5, fullBlinks: 3, smileCount: 1, track: 60, screen: 60},
+    {blinkSec: 180, blinks: 45, fullBlinks: 37, smileCount: 2, track: 180, screen: 240},
+    {blinkSec: 120, blinks: 10, fullBlinks: 0, track: 120, screen: 180},
+    {blinkSec: 120, blinks: 20, fullBlinks: 15},
+    {blinkSec: 120, blinks: 20, fullBlinks: 10},
+    {blinkSec: 120, blinks: 20, fullBlinks: 10},
+  ]});
+  const points = (step, series) => h.chart(start, end, step, series);
+  assert.deepEqual(Array.from(points(20, 'blink'), p => p.v), [12.5, 7.5, 10]);
+  assert.deepEqual(Array.from(points(30, 'blink'), p => p.v), [10, 10]);
+  assert.equal(points(60, 'blink')[0].v, 10);
+  assert.equal(points(20, 'full')[0].v, 10);
+  assert.equal(points(20, 'part')[0].v, 2.5);
+  assert.equal(points(20, 'smile')[0].v, 0.75);
+  assert.equal(points(20, 'cov')[0].v, 80);
+  assert.equal(points(30, 'cov')[0].v, 75);
+  assert.equal(points(20, 'blink')[2].from, start + 40 * 60000);
+  assert.equal(points(30, 'blink')[0].to, start + 30 * 60000);
+});
+
+test('older totals remain hourly, and missing or short intervals leave gaps', () => {
+  const start = new Date(2026, 11, 25, 12).getTime();
+  const h = harness(start);
+  Object.assign(h.hour(start), {blinkSec: 600, blinks: 150});
+  h.hour(start + 3600000).slots = [{blinkSec: 119, blinks: 4}, null, {blinkSec: 120}];
+  const points = h.chart(start, start + 7200000, 20, 'blink');
+  assert.deepEqual(Array.from(points, p => p.v), [15, null, 0, null]);
+  assert.equal(points[0].to - points[0].from, 3600000);
+});
+
+test('tracking, blinks, smiles and screen time cross the 20-minute boundary', () => {
+  const start = new Date(2026, 11, 25, 12, 19, 55).getTime();
+  const h = harness(start);
+  const hour = h.hour(start);
+  for (let frame = 0; frame <= 130; ++frame) {
+    h.at(frame * 1000 / 13, frame === 40 || frame === 90 ? 0.3 : 1);
+  }
+  h.smile();
+  h.tick(10000);
+  const key = Object.keys(h.hours)[0];
+  const log = {days: {}, firstHour: '', hours: {[key]: 1205}, slots: {[key]: [600,600,5,0,0,0]}};
+  h.screenTime(log);
+  h.screenTime(log);
+  assert.equal(hour.slots[0], undefined);
+  const [,a,b] = hour.slots;
+  near(a.track, 5); near(b.track, 5);
+  near(a.blinkSec, 5 - 14 / 13); near(b.blinkSec, 5);
+  assert.equal(a.blinks, 1); assert.equal(b.blinks, 1);
+  assert.equal(a.fullBlinks, 1); assert.equal(b.smileCount, 1);
+  assert.equal(a.screen, 600); assert.equal(b.screen, 5);
 });
